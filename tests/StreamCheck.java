@@ -45,7 +45,7 @@ public final class StreamCheck {
         s.play();
         if (fader) { s.setVoiceGain(0, 0.25, 0.5); s.setVoiceGain(2, 0.0, 0); }
         float[] l = new float[frames], r = new float[frames];
-        int[] sizes = { 1, 127, 128, 129, 1000, 4096, 777 };
+        int[] sizes = { 1, TaudPlayer.CHUNK - 1, TaudPlayer.CHUNK, TaudPlayer.CHUNK + 1, 1000, 4096, 777 };
         int at = 0, k = 0;
         while (at < frames) {
             int n = Math.min(sizes[k++ % sizes.length], frames - at);

@@ -22,7 +22,7 @@ JARFILE = build/taudplay-libgdx.jar
 
 all: $(JARFILE)
 
-$(JARFILE): $(SRCS)
+$(JARFILE): $(SRCS) $(TAUDPLAY)
 	rm -rf build/classes
 	mkdir -p build/classes
 	$(JAVAC) --release $(RELEASE) -encoding UTF-8 -cp $(CP) -d build/classes $(SRCS)

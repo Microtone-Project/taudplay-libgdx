@@ -34,6 +34,11 @@ lwjgl3 backend (`GDX_LWJGL3=…`); built and tested against libGDX 1.12.1. At ru
 time the game needs taudplay-java beside this jar; the lwjgl3 backend only if
 it uses `TaudOpenALMusic`.
 
+Build it against taudplay-java 6.0.3 or later, and the jar takes its block size
+from whatever taudplay-java it runs with. Version 1.0.0 was compiled with the
+128 frames of its day and plays wrongly on the versions whose blocks are 512
+(5.3.0 and later): replace it when you update taudplay-java.
+
 ## Play something
 
 ```java
@@ -71,11 +76,11 @@ and everything it rendered has been read — never in the moment between
 
 ### What it does with time
 
-The render thread keeps `lead` frames ready (8192 by default, 171 ms at
-48 kHz) in a ring of 128-frame blocks; a read waits up to 50 ms for it before
-it gives up (`setMaxWait`, or `Long.MAX_VALUE` for offline rendering). Every
-change to the player runs on the render thread, between blocks — the two
-threads never touch the player at once — so:
+The render thread keeps `lead` frames ready (8192 by default, 171 ms at 48 kHz)
+in a ring of the player's blocks (`TaudPlayer.CHUNK` frames); a read waits up
+to 50 ms for it before it gives up (`setMaxWait`, or `Long.MAX_VALUE` for
+offline rendering). Every change to the player runs on the render thread,
+between blocks — the two threads never touch the player at once — so:
 
 - a **transport change** (`play`, `stop`, `seekCue`, `playFrom`, `selectSong`)
   throws the ring away and is heard at once;

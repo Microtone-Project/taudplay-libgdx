@@ -1,0 +1,122 @@
+# Builds the jars on the newest release of taudplay-java, and runs the stream
+# against the plain player, bit for bit (`make check`) — then the same jar on
+# older releases of taudplay-java, whose blocks have another size: it must take
+# the player's own, not the one it was compiled with.
+#
+# RELEASES. The version is TaudGdx.VERSION, and raising it is what ships: a
+# push to master whose version has no v<version> tag yet is tagged and put on
+# the releases page once the tests have passed, with the jars they passed on.
+# Any other push, and a pull request, builds and tests only. A new
+# taudplay-java needs no release of this one.
+name: Build
+
+on:
+  push:
+    paths-ignore: ["**.md"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# On master a run waits for the one before it: a release is never cut short.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+env:
+  GDX_VERSION: "1.12.1"
+  # Releases of taudplay-java with blocks of 128 frames; they are 512 since 5.3.0.
+  OLDER_PLAYERS: "4.8.3 5.0.3"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+      release: ${{ steps.read.outputs.release }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: read
+        run: |
+          version=$(sed -n 's/.*String VERSION = "\([^"]*\)".*/\1/p' src/net/torvald/taudplay/gdx/TaudGdx.java)
+          [ -n "$version" ]
+          release=false
+          if [ "$GITHUB_REF" = refs/heads/master ]; then
+            code=0; git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null || code=$?
+            case $code in
+              0) echo "v$version is released already: build and test only." ;;
+              2) release=true ;;      # no such tag
+              *) exit "$code" ;;
+            esac
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "taudplay-libgdx $version, release: $release" >> "$GITHUB_STEP_SUMMARY"
+      # The oldest Java the jar promises to run on.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: libGDX, taudplay-java and a song
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir lib; cd lib
+          maven=https://repo1.maven.org/maven2/com/badlogicgames/gdx
+          for name in gdx gdx-backend-lwjgl3; do
+            curl -sSfLo "$name.jar" "$maven/$name/$GDX_VERSION/$name-$GDX_VERSION.jar"
+          done
+          sha256sum -c <<'SUMS'
+          8d3209e948211fde9cdacc2b01faced323e548aa52ef78e5c760845a88746970  gdx.jar
+          0773b08c77c1a077093c5972cb8bb6589b917b8645ffeb4a87b80ab03838d68d  gdx-backend-lwjgl3.jar
+          SUMS
+          java=Microtone-Project/taudplay-java
+          newest=$(gh release view --repo $java --json tagName --jq .tagName)
+          for v in ${newest#v} $OLDER_PLAYERS; do
+            gh release download "v$v" --repo $java --pattern "taudplay-$v.jar" --skip-existing
+          done
+          cp "taudplay-${newest#v}.jar" taudplay.jar
+          echo "Built on taudplay-java ${newest#v}" >> "$GITHUB_STEP_SUMMARY"
+          git clone -q --depth 1 https://github.com/Microtone-Project/microtone-taudplay js
+      - name: Build, and check on the newest player
+        run: |
+          make check TAUDPLAY=lib/taudplay.jar GDX=lib/gdx.jar GDX_LWJGL3=lib/gdx-backend-lwjgl3.jar \
+            CORPUS=lib/js/test/corpus/WHEN.taud
+      - name: The same jar on older players
+        run: |
+          for v in $OLDER_PLAYERS; do
+            echo "── taudplay-java $v"
+            java -cp "lib/taudplay-$v.jar:lib/gdx.jar:lib/gdx-backend-lwjgl3.jar:build/taudplay-libgdx.jar:build/tests" \
+              StreamCheck lib/js/test/corpus/WHEN.taud
+          done
+      - env:
+          VERSION: ${{ steps.read.outputs.version }}
+        run: |
+          cp build/taudplay-libgdx.jar "taudplay-libgdx-$VERSION.jar"
+          cp build/taudplay-libgdx-sources.jar "taudplay-libgdx-$VERSION-sources.jar"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jars
+          path: taudplay-libgdx-*.jar
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: needs.build.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: jars
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          cat > notes.md <<NOTES
+          You need both [\`taudplay-*.jar\`](https://github.com/Microtone-Project/taudplay-java/releases/latest) and \`taudplay-libgdx-$VERSION.jar\` to make it work.
+          NOTES
+          gh release create "v$VERSION" taudplay-libgdx-*.jar --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "taudplay-libgdx $VERSION" --notes-file notes.md
